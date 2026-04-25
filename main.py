@@ -1,117 +1,171 @@
 import os
-import sys
 from database import NewsDatabase
-from model import SentimentAnalyzer
-from base_data import BASE_TRAINING_DATA
+import model
 
 def clear_screen():
     os.system('cls' if os.name == 'nt' else 'clear')
 
 def main():
     db = NewsDatabase()
-    ai = SentimentAnalyzer()
-    
+
     print("=== IA DE SENTIMENTOS - APS ===")
-    
-    # 1. Tentar conectar
+
     if not db.connect():
-        # Este bloco agora so e acessado se falhar ate o modo simulacao
-        print("\n[ERRO CRITICO] Falha total no sistema de dados.")
+        print("\n[ERRO CRITICO] Falha ao conectar no MongoDB.")
         return
-    
-    # 2. Carregar modelo existente se houver
-    if ai.load_model():
-        print("Modelo de IA carregado e pronto!")
-    else:
-        print("Iniciando com Palpites Simples (Cold Start).")
 
     while True:
-        # Nota: clear_screen() limpa tudo, verifique se seu terminal suporta
         print("\n=== MENU PRINCIPAL ===")
-        print("1. Classificar Noticias (Melhorar IA)")
-        print("2. Re-treinar IA agora")
-        print("3. Testar com noticia MANUAL (Para o Professor)")
-        print("4. Sair")
-        
-        choice = input("\nEscolha uma opcao: ")
-        
-        if choice == '1':
-            noticias = db.get_unlabeled_news(limit=5)
-            if not noticias:
-                print("\nNao ha noticias sem classificacao no banco de dados!")
-                input("\nPressione Enter para voltar...")
-                continue
-            
-            for doc in noticias:
-                clear_screen()
-                titulo = doc.get('titulo', 'Sem Titulo')
-                conteudo = doc.get('corpo') or doc.get('content') or doc.get('text') or "Sem conteudo"
-                
-                print(f"--- NOTICIA ---")
-                print(f"TITULO: {titulo}")
-                print(f"CONTEUDO: {conteudo[:300]}...")
-                print(f"----------------")
-                
-                pred, conf = ai.predict(conteudo)
-                if ai.is_trained:
-                    print(f"\nPALPITE DA IA: >> {pred} << (Confianca: {conf:.1%})")
-                else:
-                    print(f"\nPALPITE DA IA: >> {pred} << (Baseado em palavras-chave)")
-                
-                print("\nQual o sentimento real?")
-                print("1. Positivo | 2. Negativo | 3. Neutro | 4. Pular")
-                resp = input("Sua resposta: ")
-                
-                sentimento_map = {"1": "Positivo", "2": "Negativo", "3": "Neutro"}
-                news_id = doc.get('_id') or doc.get('id')
-                
-                if resp in sentimento_map:
-                    sent_real = sentimento_map[resp]
-                    db.update_sentiment(news_id, sent_real)
-                    print(f"Salvo como {sent_real}!")
-                elif resp == "4":
-                    continue
-                
-                input("\nProxima noticia... (Enter)")
+        print("1. Coletar noticias da internet (revisao manual uma a uma)")
+        print("2. Treinar IA com os dados do banco")
+        print("3. Testar com noticia MANUAL")
+        print("4. Comparar Algoritmos (Benchmark)")
+        print("5. Limpar banco de dados")
+        print("6. Sair")
 
-        elif choice == '2':
-            print("\nBuscando dados para treinamento...")
-            db_texts, db_labels = db.get_training_data()
-            
-            # Une os dados do Banco com os Exemplos Mestres (Base Data)
-            base_texts = [d[0] for d in BASE_TRAINING_DATA]
-            base_labels = [d[1] for d in BASE_TRAINING_DATA]
-            
-            final_texts = base_texts + db_texts
-            final_labels = base_labels + db_labels
-            
-            print(f"Treinando com {len(db_texts)} noticias do banco + {len(base_texts)} exemplos mestres.")
-            
-            if len(final_texts) < 2:
-                print("Erro: Sem dados suficientes para treinar.")
-            else:
-                if ai.train(final_texts, final_labels):
-                    print("IA Treinada com sucesso (Conhecimento Unificado)!")
+        choice = input("\nEscolha uma opcao: ")
+
+        # ============================================================
+        # Opcao 1: Coleta da internet com revisao manual um a um
+        # ============================================================
+        if choice == '1':
+            from coletar import buscar_todas_noticias
+
+            print("\n=== COLETA DE NOTICIAS COM REVISAO MANUAL ===")
+            print("Buscando noticias da internet...")
+            noticias_brutas = buscar_todas_noticias()
+            print(f"\nEncontradas {len(noticias_brutas)} noticias unicas.")
+            print("Agora voce vai revisar cada uma. Decida se ela entra no banco e valide o sentimento.\n")
+            input("Pressione Enter para comecar a revisao...")
+
+            salvas = 0
+            puladas = 0
+
+            for i, noticia in enumerate(noticias_brutas):
+                clear_screen()
+
+                titulo = noticia.get('titulo', '')
+                corpo  = noticia.get('corpo', titulo)
+
+                print(f"[{i+1}/{len(noticias_brutas)}] | Salvas: {salvas} | Puladas: {puladas}")
+                print("=" * 60)
+                print(f"TITULO : {titulo}")
+                print(f"CONTEUDO: {corpo[:400]}")
+                print("=" * 60)
+
+                # IA prediz o sentimento
+                pred, conf = model.prever(corpo)
+                if model.treinado:
+                    print(f"\nPALPITE DA IA  : >> {pred} << (Confianca: {conf:.1%})")
                 else:
-                    print("Falha no treinamento.")
+                    print(f"\nPALPITE DA IA  : >> {pred} << (Baseado em palavras-chave, IA nao treinada)")
+
+                print("\nO que voce quer fazer com esta noticia?")
+                print("  1. Salvar como POSITIVO")
+                print("  2. Salvar como NEGATIVO")
+                print("  3. Pular (nao salvar)")
+                print("  0. Parar a coleta agora")
+
+                resp = input("\nSua escolha: ").strip()
+
+                if resp == '1':
+                    noticia['sentiment'] = 'Positivo'
+                    db.collection.insert_one(noticia)
+                    salvas += 1
+                    print("[OK] Salva como POSITIVO!")
+
+                elif resp == '2':
+                    noticia['sentiment'] = 'Negativo'
+                    db.collection.insert_one(noticia)
+                    salvas += 1
+                    print("[OK] Salva como NEGATIVO!")
+
+                elif resp == '3':
+                    puladas += 1
+                    print("[PULADA]")
+
+                elif resp == '0':
+                    print("Coleta interrompida pelo usuario.")
+                    break
+
+                else:
+                    puladas += 1
+                    print("[Entrada invalida, noticia pulada]")
+
+            print(f"\n=== FIM DA COLETA ===")
+            print(f"Noticias salvas no banco: {salvas}")
+            print(f"Noticias puladas        : {puladas}")
+            input("\nPressione Enter para voltar ao menu...")
+
+        # ============================================================
+        # Opcao 2: Treinar IA
+        # ============================================================
+        elif choice == '2':
+            print("\n=== ESCOLHA O ALGORITMO ===")
+            print("1. Regressao Logistica (Mais rapido)")
+            print("2. Rede Neural MLP (3 camadas: 128 -> 64 -> 32 neuronios)")
+            print("3. Random Forest (Arvores de Decisao)")
+            algo_choice = input("Sua escolha: ")
+
+            algo_map = {"1": "LogisticRegression", "2": "MLP", "3": "RandomForest"}
+            algoritmo = algo_map.get(algo_choice, "MLP")
+
+            if model.treinar(db, algoritmo):
+                print("\n[SUCESSO] IA treinada!")
+            else:
+                print("\n[ERRO] Falha no treinamento.")
             input("\nPressione Enter para voltar...")
 
+        # ============================================================
+        # Opcao 3: Teste manual
+        # ============================================================
         elif choice == '3':
             clear_screen()
             print("=== TESTE MANUAL PARA O PROFESSOR ===")
+            if not model.treinado:
+                print("\n[AVISO] IA nao treinada. Resultado baseado em palavras-chave.\n")
             texto_prof = input("\nDigite a noticia para a IA analisar:\n> ")
             if texto_prof:
-                pred, conf = ai.predict(texto_prof)
+                pred, conf = model.prever(texto_prof)
                 print("\n" + "="*30)
-                if ai.is_trained:
-                    print(f"RESULTADO: {pred}")
-                    print(f"CONFIANCA: {conf:.2%}")
+                if model.treinado:
+                    print(f"RESULTADO  : {pred}")
+                    print(f"CONFIANCA  : {conf:.2%}")
                 else:
                     print(f"RESULTADO (Lexico): {pred}")
                 print("="*30)
             input("\nPressione Enter para voltar...")
 
+        # ============================================================
+        # Opcao 4: Benchmark
+        # ============================================================
         elif choice == '4':
+            print("\n=== COMPARATIVO DE ALGORITMOS (BENCHMARK) ===")
+            resultados, erro = model.comparar_modelos(db)
+            if erro:
+                print(erro)
+            else:
+                print("\n=== RESULTADOS (TREINO 70% / TESTE 30%) ===")
+                for nome_modelo, acuracia in resultados.items():
+                    print(f"-> {nome_modelo}: {acuracia:.2%}")
+            input("\nPressione Enter para voltar...")
+
+        # ============================================================
+        # Opcao 5: Limpar banco
+        # ============================================================
+        elif choice == '5':
+            print("\n=== LIMPAR BANCO DE DADOS ===")
+            print("ATENCAO: Isso apaga TODAS as noticias do banco (incluindo sentimentos).")
+            resp = input("Tem certeza? Digite 'SIM' para confirmar: ")
+            if resp.strip() == 'SIM':
+                resultado = db.collection.delete_many({})
+                model.treinado = False
+                print(f"\n[OK] {resultado.deleted_count} documentos removidos.")
+            else:
+                print("Operacao cancelada.")
+            input("\nPressione Enter para voltar...")
+
+        elif choice == '6':
             print("Saindo...")
             break
 

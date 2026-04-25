@@ -33,12 +33,9 @@ class NewsDatabase:
             self.local_mode = False
             return True
         except Exception as e:
-            print(f"\n[AVISO] Falha ao conectar no Atlas: {e}")
-            print("Ativando MODO SIMULAÇÃO (JSON Local).")
-            self.local_mode = True
-            if not os.path.exists(self.local_file):
-                self._create_initial_json()
-            return True
+            print(f"\n[ERRO CRITICO] Falha ao conectar no Atlas: {e}")
+            print("O modo de simulacao local foi desativado a pedido do usuario.")
+            return False
 
     def _create_initial_json(self):
         sample_news = [
@@ -97,3 +94,21 @@ class NewsDatabase:
                 texts.append(text)
                 labels.append(n['sentiment'])
         return texts, labels
+
+    def clear_all_sentiments(self):
+        """Remove o campo 'sentiment' de TODAS as notícias, reiniciando a classificação."""
+        if not self.local_mode:
+            result = self.collection.update_many(
+                {"sentiment": {"$exists": True}},
+                {"$unset": {"sentiment": ""}}
+            )
+            return result.modified_count
+        
+        data = self._read_local()
+        count = 0
+        for n in data:
+            if "sentiment" in n:
+                del n["sentiment"]
+                count += 1
+        self._write_local(data)
+        return count
