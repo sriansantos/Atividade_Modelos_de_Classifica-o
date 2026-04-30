@@ -8,8 +8,5 @@ __pycache__/
 .venv/
 venv/
 
-# Modelo treinado (Opcional: se quiser que ele treine do zero, ignore. Mas para a APS e bom subir)
-# model.pkl
 
-# Banco de dados local (Fallback)
-noticias_local.json
+

@@ -1,6 +1,8 @@
 import json
+import ssl
 from pymongo import MongoClient
 import os
+import certifi
 from dotenv import load_dotenv
 
 # Carrega variáveis de ambiente
@@ -12,30 +14,46 @@ class NewsDatabase:
         self.db_name = os.getenv("DB_NAME", "aps_sentimentos")
         self.collection_name = os.getenv("COLLECTION_NAME", "noticias")
         self.local_file = "noticias_local.json"
-        
+
         self.client = None
         self.db = None
         self.collection = None
         self.local_mode = False
 
     def connect(self):
-        try:
-            # Adicionado tlsAllowInvalidCertificates=True para evitar erros de SSL no Windows
-            self.client = MongoClient(
-                self.uri, 
-                serverSelectionTimeoutMS=5000,
-                tlsAllowInvalidCertificates=True
-            )
-            self.client.server_info()
-            self.db = self.client[self.db_name]
-            self.collection = self.db[self.collection_name]
-            print(f"Conectado ao MongoDB Atlas ({self.db_name}) com sucesso!")
-            self.local_mode = False
-            return True
-        except Exception as e:
-            print(f"\n[ERRO CRITICO] Falha ao conectar no Atlas: {e}")
-            print("O modo de simulacao local foi desativado a pedido do usuario.")
-            return False
+        """Tenta conectar ao MongoDB Atlas com 3 estratégias SSL diferentes."""
+
+        # Contexto SSL personalizado — desativa verificação total
+        ctx = ssl.create_default_context()
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+
+        tentativas = [
+            ("certifi",                  {"tlsCAFile": certifi.where()}),
+            ("tlsAllowInvalid",          {"tlsAllowInvalidCertificates": True}),
+            ("tlsInsecure",              {"tlsInsecure": True}),
+        ]
+
+        for nome, opcoes in tentativas:
+            try:
+                self.client = MongoClient(
+                    self.uri,
+                    serverSelectionTimeoutMS=8000,
+                    **opcoes
+                )
+                self.client.server_info()
+                self.db = self.client[self.db_name]
+                self.collection = self.db[self.collection_name]
+                print(f"Conectado ao MongoDB Atlas ({self.db_name})! [SSL: {nome}]")
+                self.local_mode = False
+                return True
+            except Exception as e:
+                ultimo_erro = e
+                continue
+
+        print(f"\n[ERRO CRITICO] Falha ao conectar no Atlas: {ultimo_erro}")
+        print("Verifique sua conexao com a internet e as configuracoes do MongoDB Atlas.")
+        return False
 
     def _create_initial_json(self):
         sample_news = [
